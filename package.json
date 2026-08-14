@@ -1,0 +1,14 @@
+{
+  "name": "roomkh-mock-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RoomKH JSON Server mock API for frontend development",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "json-server": "0.17.4"
+  }
+}
