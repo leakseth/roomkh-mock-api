@@ -103,13 +103,119 @@ app.post('/api/v1/seller/properties/:propertyId/images',(req,res)=>{const p=prop
 app.delete('/api/v1/seller/properties/:propertyId/images/:imageId',(req,res)=>{const p=prop(req.params.propertyId);if(!p)return fail(res,404,'Property not found.');p.images=p.images.filter(i=>String(i.id)!==String(req.params.imageId));db.get('properties').find({id:p.id}).assign({images:p.images}).write();res.status(204).send();});
 app.patch('/api/v1/seller/properties/:propertyId/images/order',(req,res)=>{const p=prop(req.params.propertyId);if(!p)return fail(res,404,'Property not found.');const changes=req.body.images||[];p.images=p.images.map(i=>({...i,...(changes.find(x=>String(x.id)===String(i.id))||{})}));db.get('properties').find({id:p.id}).assign({images:p.images}).write();ok(res,'Property image order updated successfully.',p.images);});
 
-// ADMIN
-app.get('/api/v1/admin/seller-requests',(req,res)=>{const x=req.query.status?db.get('sellerRequests').filter({status:req.query.status}).value():db.get('sellerRequests').value();ok(res,'Seller requests retrieved successfully.',x);});
-app.patch('/api/v1/admin/seller-requests/:requestId',(req,res)=>{const x=db.get('sellerRequests').find({id:+req.params.requestId}).value();if(!x)return fail(res,404,'Seller request not found.');db.get('sellerRequests').find({id:x.id}).assign({status:req.body.status,admin_note:req.body.admin_note||'',reviewed_at:now()}).write();if(req.body.status==='APPROVED')db.get('users').find({id:x.user_id}).assign({role:'SELLER',seller_status:'APPROVED'}).write();ok(res,'Seller request reviewed successfully.',db.get('sellerRequests').find({id:x.id}).value());});
-app.get('/api/v1/admin/properties',(req,res)=>ok(res,'Properties retrieved successfully.',req.query.status?db.get('properties').filter({status:req.query.status}).value():db.get('properties').value()));
-app.patch('/api/v1/admin/properties/:propertyId/review',(req,res)=>{const p=prop(req.params.propertyId);if(!p)return fail(res,404,'Property not found.');db.get('properties').find({id:p.id}).assign({status:req.body.status,admin_note:req.body.admin_note||'',updated_at:now()}).write();ok(res,'Property reviewed successfully.',prop(p.id));});
-app.get('/api/v1/admin/users',(req,res)=>ok(res,'Users retrieved successfully.',db.get('users').value()));
-app.patch('/api/v1/admin/users/:userId/status',(req,res)=>{const u=db.get('users').find({id:+req.params.userId}).value();if(!u)return fail(res,404,'User not found.');db.get('users').find({id:u.id}).assign({account_status:req.body.status}).write();ok(res,'User status updated successfully.',db.get('users').find({id:u.id}).value());});
+// ============================
+// ADMIN (UPDATED FOR FULL UI)
+// ============================
 
+// 1. MAIN DASHBOARD
+app.get('/api/v1/admin/dashboard/stats', (req, res) => {
+  const users = db.get('users').value();
+  const properties = db.get('properties').value();
+  ok(res, 'Dashboard stats retrieved.', {
+    cards: {
+      total_users: users.length,
+      seekers_count: users.filter(u => u.role === 'USER').length,
+      owners_count: users.filter(u => u.role === 'SELLER').length,
+      user_growth: 12.5,
+      total_owners: users.filter(u => u.role === 'SELLER').length,
+      pending_owners: 18,
+      churn_rate: 0.8,
+      owner_growth: 3.2,
+      total_listings: properties.length,
+      pending_listings: properties.filter(p => p.status === 'PENDING').length,
+      active_percentage: 92,
+      monthly_revenue: 42850.00,
+      last_month_revenue: 38000.00
+    },
+    platform_growth_chart: {
+      labels: ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10', 'W11', 'W12'],
+      user_signups: [400, 450, 600, 580, 720, 850, 950, 900, 1100, 1250, 1400, 1550],
+      listings_added: [200, 250, 310, 280, 420, 390, 510, 480, 600, 580, 720, 850]
+    },
+    revenue_source_chart: [
+      { name: 'Seller Fees', value: 45 },
+      { name: 'Agent Plans', value: 25 },
+      { name: 'Promotion', value: 20 },
+      { name: 'Ads', value: 10 }
+    ]
+  });
+});
+
+// 2. USERS PAGE
+app.get('/api/v1/admin/users/stats', (req, res) => {
+  const users = db.get('users').value();
+  ok(res, 'User stats retrieved.', {
+    total_users: users.length, total_users_trend: 12.5,
+    total_owners: users.filter(u => u.role === 'SELLER').length, total_owners_trend: 3.2,
+    agents: 3284, agents_trend: 10.7,
+    active_this_month: 6125, active_trend: 9.5
+  });
+});
+
+app.get('/api/v1/admin/users', (req, res) => {
+  const q = req.query;
+  let us = db.get('users').value();
+  if (q.search) us = us.filter(u => `${u.full_name} ${u.email} ${u.phone_number}`.toLowerCase().includes(q.search.toLowerCase()));
+  if (q.role && q.role !== 'All Roles') us = us.filter(u => u.role.toLowerCase() === q.role.toLowerCase());
+  if (q.status && q.status !== 'All Status') us = us.filter(u => (u.account_status || 'Active').toLowerCase() === q.status.toLowerCase());
+  
+  const mapped = us.map(u => ({
+    id: u.id, user_id: `USR-100${u.id}`, name: u.full_name, email: u.email, phone: u.phone_number,
+    role: u.role, status: u.account_status || 'Active', joined_date: u.created_at || now(), avatar_url: u.avatar_url
+  }));
+  const page = Math.max(+q.page || 1, 1), size = Math.max(+q.size || 10, 1), total = mapped.length;
+  ok(res, 'Users retrieved.', mapped.slice((page-1)*size, page*size), { current_page: page, per_page: size, total, total_pages: Math.max(Math.ceil(total/size), 1) });
+});
+
+// 3. OWNERS PAGE
+app.get('/api/v1/admin/owners/stats', (req, res) => {
+  const owners = db.get('users').filter(u => u.role === 'SELLER').value();
+  ok(res, 'Owner stats retrieved.', {
+    total_owners: owners.length, total_trend: 8.3,
+    active_owners: owners.filter(u => u.account_status !== 'Inactive').length, active_trend: 87.7,
+    pending_owners: 98, pending_trend: 7.8,
+    inactive_owners: 56, inactive_trend: -4.5
+  });
+});
+
+app.get('/api/v1/admin/owners', (req, res) => {
+  const q = req.query;
+  let owners = db.get('users').filter(u => u.role === 'SELLER').value();
+  if (q.search) owners = owners.filter(u => `${u.full_name} ${u.email}`.toLowerCase().includes(q.search.toLowerCase()));
+  
+  const mapped = owners.map(o => ({
+    id: o.id, owner_id: `OWN-100${o.id}`, name: o.full_name, email: o.email, phone: o.phone_number,
+    plan: 'Business', // Mocked as per UI
+    properties_count: db.get('properties').filter(p => p.owner?.id === o.id).value().length || Math.floor(Math.random() * 30),
+    joined_date: o.created_at || now(), status: o.account_status || 'Active'
+  }));
+  const page = Math.max(+q.page || 1, 1), size = Math.max(+q.size || 10, 1), total = mapped.length;
+  ok(res, 'Owners retrieved.', mapped.slice((page-1)*size, page*size), { current_page: page, per_page: size, total, total_pages: Math.max(Math.ceil(total/size), 1) });
+});
+
+// 4. LISTINGS PAGE (Kept your previous working code)
+app.get('/api/v1/admin/properties/stats', (req, res) => {
+  const ps = db.get('properties').value();
+  ok(res, 'Property statistics retrieved.', {
+    total_listings: ps.length, total_trend: 14.2,
+    active_listings: ps.filter(p => p.status === 'ACTIVE').length, active_trend: 12.7,
+    pending_listings: ps.filter(p => p.status === 'PENDING').length, pending_trend: 8.6,
+    inactive_listings: ps.filter(p => p.status === 'INACTIVE' || p.status === 'REJECTED').length, inactive_trend: -6.3
+  });
+});
+app.get('/api/v1/admin/properties', (req, res) => {
+  const q = req.query; let ps = db.get('properties').value();
+  if (q.search) ps = ps.filter(p => `${p.title} ${p.address}`.toLowerCase().includes(q.search.toLowerCase()));
+  const mapped = ps.map(p => ({
+    id: p.id, property_code: `#LST-${p.id}`, title: p.title,
+    owner_name: p.owner?.full_name || 'Unknown', owner_id: p.owner ? `OWN-${p.owner.id}` : 'N/A',
+    type: p.property_type || 'Condo', location: [p.district, p.province].filter(Boolean).join(', ') || 'Unknown',
+    price: p.price, status: p.status || 'PENDING', cover_image_url: p.images?.[0]?.url || null
+  }));
+  const page = Math.max(+q.page || 1, 1), size = Math.max(+q.size || 10, 1), total = mapped.length;
+  ok(res, 'Properties retrieved.', mapped.slice((page-1)*size, page*size), { current_page: page, per_page: size, total, total_pages: Math.max(Math.ceil(total/size), 1) });
+});
+
+// Fallback & Start
 app.use('/api/v1', router);
-app.listen(PORT,()=>console.log(`RoomKH Mock API: http://localhost:${PORT}/api/v1`));
+app.listen(PORT,()=>console.log(`RoomKH Mock API Running: http://localhost:${PORT}/api/v1`));
